@@ -9,6 +9,7 @@ import os
 import secrets
 import shutil
 import subprocess
+import tempfile
 import time
 import uuid
 from copy import deepcopy
@@ -121,12 +122,16 @@ class ComfyUiWorkflowAdapter(BaseGeneratorAdapter):
         started = time.perf_counter()
         async with httpx.AsyncClient(timeout=self._timeout(self._http_timeout_sec)) as client:
             prompt, workflow_kind, uploaded_image, debug = await self._build_prompt(client, request)
+            if request.cinematicMode:
+                request.outputPath.with_suffix(".comfy-prompt.json").write_text(
+                    json.dumps(prompt, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
             prompt_id = await self._queue_prompt(client, prompt)
             history = await self._wait_for_history(client, prompt_id)
             output_info = self._extract_video_output(history)
             await self._download_output(client, output_info, request.outputPath)
 
-        if self._settings.comfyui_normalize_output or self._settings.comfyui_strip_audio:
+        if not request.cinematicMode and (self._settings.comfyui_normalize_output or self._settings.comfyui_strip_audio):
             await asyncio.to_thread(self._postprocess_output, request.outputPath, request, debug)
 
         debug.update(
@@ -186,6 +191,8 @@ class ComfyUiWorkflowAdapter(BaseGeneratorAdapter):
         client: httpx.AsyncClient,
         request: SegmentGenerationRequest,
     ) -> tuple[dict[str, dict], str, dict[str, object] | None, dict[str, object]]:
+        if request.cinematicMode:
+            return await self._build_cinematic_prompt(client, request)
         use_i2v = bool(request.imagePath and request.imagePath.is_file())
         workflow_path = (
             self._settings.comfyui_i2v_workflow if use_i2v else self._settings.comfyui_t2v_workflow
@@ -252,6 +259,71 @@ class ComfyUiWorkflowAdapter(BaseGeneratorAdapter):
             "payload": self.build_workflow_payload(request),
         }
         return prompt, workflow_kind, uploaded_image, debug
+
+    async def _build_cinematic_prompt(self, client, request):
+        mode = request.cinematicMode
+        workflow_path = Path(__file__).with_name("workflows") / f"cinematic-{mode}.json"
+        graph = json.loads(workflow_path.read_text(encoding="utf-8"))
+        if mode == "i2v" and request.ingredientPath:
+            ingredient_graph = json.loads(workflow_path.with_name("cinematic-a2v.json").read_text(encoding="utf-8"))
+            graph.update({key: value for key, value in ingredient_graph.items() if key.startswith("ingredients_")})
+            for node in ("340:315", "340:295"):
+                graph[node] = ingredient_graph[node]
+            graph["340:326"]["inputs"]["video_latent"] = ["ingredients_guide", 2]
+        # The two-stage latent workflow requires both sides divisible by 64.
+        width = max(64, round(request.width / 64) * 64)
+        height = max(64, round(request.height / 64) * 64)
+        graph["340:330"]["inputs"]["value"] = width
+        graph["340:324"]["inputs"]["value"] = height
+        seed = self._resolve_seed(request)
+        frames = math.ceil(request.durationSec * 24 / 8) * 8 + 1
+        guidance_duration = (frames - 1) / 24
+        image = await self._upload_image(client, request)
+        graph["269"]["inputs"]["image"] = image["loadImageValue"]
+        graph["length_from_duration"]["inputs"]["value"] = frames
+        graph["clip_duration"]["inputs"]["value"] = guidance_duration
+        graph["340:325"]["inputs"]["strength"] = request.firstFrameStrength
+        graph["341"]["inputs"]["filename_prefix"] = self._build_output_prefix(request)
+        for node_id in ("340:285", "340:286"):
+            graph[node_id]["inputs"]["noise_seed"] = seed
+        prompt = request.resolvedPrompt or request.prompt
+        if request.ingredientPath:
+            if not (self._settings.ltx_model_root / "models" / "loras" / graph["ingredients_lora"]["inputs"]["lora_name"]).is_file():
+                raise AdapterUnavailableError("LTX Ingredients weights are missing. Provision the Ingredients adapter for this batch.")
+            sheet = await self._upload_image(client, request.model_copy(update={
+                "imagePath": request.ingredientPath, "imageMimeType": None,
+                "segmentId": f"{request.segmentId}_ingredients",
+            }))
+            graph["ingredients_image"]["inputs"]["image"] = sheet["loadImageValue"]
+            graph["ingredients_repeat"]["inputs"]["amount"] = frames
+            prompt = f"Reference sheet: {request.ingredientDescription}. Generated video: {prompt}"
+        if mode == "a2v":
+            if not request.audioPath or not request.ingredientPath:
+                raise ValueError(f"Missing audio or Ingredients for shot {request.segmentId}.")
+            with tempfile.TemporaryDirectory() as folder:
+                wav = Path(folder) / "guidance.wav"
+                await asyncio.to_thread(subprocess.run, [
+                    "ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(request.audioPath),
+                    "-af", "apad", "-t", str(guidance_duration), "-ar", "24000",
+                    "-ac", "1", "-c:a", "pcm_s16le", str(wav),
+                ], check=True, capture_output=True)
+                filename = self._safe_filename(f"aivg_{request.jobId}_{request.segmentId}_speech.wav")
+                with wav.open("rb") as file:
+                    response = await client.post(f"{self._api_url}/upload/image",
+                        data={"type": "input", "overwrite": "true"},
+                        files={"image": (filename, file, "audio/wav")})
+                response.raise_for_status()
+                payload = response.json()
+            graph["276"]["inputs"]["audio"] = "/".join(filter(None, [payload.get("subfolder"), payload["name"]]))
+        else:
+            graph["empty_audio"]["inputs"]["frames_number"] = frames
+        graph["340:306"]["inputs"]["text"] = prompt
+        workflow_kind = f"cinematic_ltx25_{mode}"
+        return graph, workflow_kind, image, {
+            "workflowPath": workflow_path.as_posix(), "seed": seed,
+            "frames": frames, "generationDurationSec": guidance_duration,
+            "timelineDurationSec": request.durationSec, "width": width, "height": height, "fps": 24,
+        }
 
     async def _load_api_workflow(
         self,

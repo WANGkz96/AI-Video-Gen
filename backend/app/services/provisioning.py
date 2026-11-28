@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -62,6 +63,7 @@ COMFY_LTX25_MODEL_NAMES = {
     "video_vae": "ltx-2.5-video-vae-bf16.safetensors",
     "audio_vae": "ltx-2.5-audio-vae-bf16.safetensors",
     "latent_upscaler": "ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors",
+    "ingredients": "ltx-2.5-22b-ic-lora-ingredients-0.9.safetensors",
 }
 
 
@@ -75,7 +77,13 @@ def _target_path(settings: Settings, model: dict[str, str]) -> Path:
 
 def list_comfy_ltx25_model_files(settings: Settings) -> list[dict[str, Any]]:
     models: list[dict[str, Any]] = []
-    for model in COMFY_LTX25_MODELS:
+    required = list(COMFY_LTX25_MODELS)
+    if os.getenv("AI_VIDEO_GEN_ENABLE_INGREDIENTS") == "1":
+        required.append({
+            "id": "ltx25_ingredients", "label": "LTX 2.5 Ingredients",
+            "targetSubdir": "models/loras", "targetFilename": COMFY_LTX25_MODEL_NAMES["ingredients"],
+        })
+    for model in required:
         path = _target_path(settings, model)
         size = path.stat().st_size if path.is_file() else 0
         models.append(

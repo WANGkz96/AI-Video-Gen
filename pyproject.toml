@@ -51,6 +51,9 @@ packages = [
   "backend.app.services",
 ]
 
+[tool.setuptools.package-data]
+"backend.app.adapters" = ["workflows/*.json"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py312"

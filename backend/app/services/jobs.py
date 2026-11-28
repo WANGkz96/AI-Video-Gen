@@ -138,6 +138,7 @@ class JobService:
             "ready": provisioning["ready"],
             "apiReady": True,
             "acceptingJobs": turbo_supported,
+            "capabilities": {"cinematicLtx": True, "selectiveReferences": True},
             "defaultBackend": self._settings.generator_backend,
             "queuedJobs": self._queue.qsize(),
             "activeJobs": active_jobs,
@@ -1714,6 +1715,26 @@ class JobService:
             or None
         )
         image_path = self._resolve_input_file(runtime, image_file) if image_file else None
+        cinematic_mode = segment.generation.cinematicMode or ("i2v" if segment.generation.ingredientFile else None)
+        audio_path = None
+        ingredient_path = None
+        if cinematic_mode:
+            if runtime.snapshot.backend != ComfyUiWorkflowAdapter.key:
+                raise ValueError("Cinematic shots require the ComfyUI LTX 2.5 backend.")
+            if not image_path or not image_path.is_file():
+                raise FileNotFoundError(f"Missing first frame for cinematic shot {segment.segmentId}.")
+            duration_sec = segment.timeline.effectiveDurationSec
+            if segment.generation.cinematicMode:
+                width, height = 1024, 576
+            fps = 24
+            if segment.generation.ingredientFile:
+                ingredient_path = self._resolve_input_file(runtime, segment.generation.ingredientFile)
+                if not ingredient_path or not ingredient_path.is_file():
+                    raise FileNotFoundError(f"Missing Ingredients sheet for shot {segment.segmentId}.")
+            if cinematic_mode == "a2v":
+                audio_path = self._resolve_input_file(runtime, segment.generation.audioFile)
+                if not audio_path or not audio_path.is_file() or not ingredient_path or not ingredient_path.is_file():
+                    raise FileNotFoundError(f"Missing audio or Ingredients sheet for cinematic shot {segment.segmentId}.")
         negative_prompt = segment.generation.negativePrompt or ""
         segment_prompt = prompt.strip()
         # Global visual direction can describe the whole video, including scenes that
@@ -1735,6 +1756,11 @@ class JobService:
             if item
         )
         return SegmentGenerationRequest(
+            cinematicMode=cinematic_mode,
+            audioPath=audio_path,
+            ingredientPath=ingredient_path,
+            ingredientDescription=segment.generation.ingredientDescription,
+            firstFrameStrength=segment.generation.firstFrameStrength,
             jobId=runtime.snapshot.jobId,
             backend=runtime.snapshot.backend,
             videoId=video.videoId,

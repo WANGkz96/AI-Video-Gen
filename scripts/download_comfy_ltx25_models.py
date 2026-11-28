@@ -8,6 +8,7 @@ and keeps status-file semantics identical for the remote automation.
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 from pathlib import Path
 
@@ -74,6 +75,15 @@ MODEL_FILES = [
 ]
 
 
+if os.getenv("AI_VIDEO_GEN_ENABLE_INGREDIENTS") == "1":
+    MODEL_FILES.append(downloader.ComfyModelFile(
+        id="ltx25_ingredients",
+        label="LTX 2.5 Ingredients",
+        repo_id="Lightricks/LTX-2.5-22b-IC-LoRA-Ingredients",
+        repo_filename="ltx-2.5-22b-ic-lora-ingredients-0.9.safetensors",
+        target_subdir="models/loras",
+        target_filename="ltx-2.5-22b-ic-lora-ingredients-0.9.safetensors",
+    ))
 downloader.MODEL_FILES = MODEL_FILES
 downloader.MODEL_FAMILY = "LTX 2.5"
 # These downloaded artifacts were replaced by the current manifest. Keep the

@@ -16,7 +16,8 @@ if [ "${LTX_MODEL_ROOT}" != "${COMFY_ROOT}" ]; then
   EXTRA_MODEL_PATHS_FILE="${COMFY_ROOT}/extra_model_paths.ai-video-gen.yaml"
   printf '%s\n' 'ai_video_gen_persistent_ltx:' "  base_path: ${LTX_MODEL_ROOT}" \
     '  diffusion_models: models/diffusion_models' '  text_encoders: models/text_encoders' \
-    '  vae: models/vae' '  latent_upscale_models: models/latent_upscale_models' > "${EXTRA_MODEL_PATHS_FILE}"
+    '  vae: models/vae' '  latent_upscale_models: models/latent_upscale_models' \
+    '  loras: models/loras' > "${EXTRA_MODEL_PATHS_FILE}"
   COMFY_MODEL_PATH_ARGS=(--extra-model-paths-config "${EXTRA_MODEL_PATHS_FILE}")
 fi
 

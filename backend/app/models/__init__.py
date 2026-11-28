@@ -71,6 +71,11 @@ class SegmentNarration(BaseSchema):
 
 
 class SegmentGeneration(BaseSchema):
+    cinematicMode: Literal["i2v", "a2v"] | None = None
+    audioFile: str | None = None
+    ingredientFile: str | None = None
+    ingredientDescription: str = ""
+    firstFrameStrength: float = Field(default=0.7, ge=0, le=1)
     prompt: str = ""
     imagePrompt: str = ""
     imageFile: str | None = None
@@ -265,6 +270,11 @@ class JobQueuedResponse(BaseSchema):
 
 
 class SegmentGenerationRequest(BaseSchema):
+    cinematicMode: Literal["i2v", "a2v"] | None = None
+    audioPath: Path | None = None
+    ingredientPath: Path | None = None
+    ingredientDescription: str = ""
+    firstFrameStrength: float = Field(default=0.7, ge=0, le=1)
     jobId: str
     backend: str
     videoId: int

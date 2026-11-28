@@ -7,8 +7,14 @@ set -euo pipefail
 COMFY_ROOT="${COMFYUI_ROOT:-/workspace/ComfyUI}"
 COMFY_PYTHON="${COMFY_PYTHON:-python3}"
 COMFY_PORT="${COMFYUI_PORT:-18188}"
-COMFY_REF="${COMFYUI_REF:-5c460d8172fe30761ff67c0df3d5643bb74e0d70}"
-LTX_NODE_REF="${COMFYUI_LTXVIDEO_REF:-3bf3ca62595f1764c47d01c35c8e5dfe47e1a88f}"
+DEFAULT_COMFY_REF="5c460d8172fe30761ff67c0df3d5643bb74e0d70"
+DEFAULT_LTX_NODE_REF="3bf3ca62595f1764c47d01c35c8e5dfe47e1a88f"
+if [ "${AI_VIDEO_GEN_ENABLE_CINEMATIC_LTX:-0}" = "1" ]; then
+  DEFAULT_COMFY_REF="5f0d863aa0c52425ff27d48747bc45f9ab83c454"
+  DEFAULT_LTX_NODE_REF="ced6bad92b82f90028e1e1fd5a37527302550fc5"
+fi
+COMFY_REF="${COMFYUI_REF:-${DEFAULT_COMFY_REF}}"
+LTX_NODE_REF="${COMFYUI_LTXVIDEO_REF:-${DEFAULT_LTX_NODE_REF}}"
 CONVERTER_REF="${COMFYUI_CONVERTER_REF:-bc8538278f82053b3ca10a44d62d02596f8e1a37}"
 WORKFLOW_TEMPLATES_REF="${COMFYUI_WORKFLOW_TEMPLATES_REF:-0e5c5efb32ba6f3365d6da07da64aaf668157042}"
 LTX_NODE_DIR="${COMFY_ROOT}/custom_nodes/ComfyUI-LTXVideo"
@@ -57,6 +63,10 @@ mkdir -p "${COMFY_ROOT}/custom_nodes" "${BLUEPRINT_DIR}"
 sync_repo "https://github.com/comfyanonymous/ComfyUI.git" "${COMFY_ROOT}" "${COMFY_REF}"
 sync_repo "https://github.com/Lightricks/ComfyUI-LTXVideo.git" "${LTX_NODE_DIR}" "${LTX_NODE_REF}"
 sync_repo "https://github.com/SethRobinson/comfyui-workflow-to-api-converter-endpoint.git" "${CONVERTER_DIR}" "${CONVERTER_REF}"
+
+if [ "${COMFYUI_PACKET_CPU_STFT:-0}" = "1" ]; then
+  "${COMFY_PYTHON}" "$(dirname "$0")/patch_comfy_packet_stft.py" "${COMFY_ROOT}/comfy/audio.py"
+fi
 
 "${COMFY_PYTHON}" -m pip install --upgrade pip "setuptools<82" wheel
 "${COMFY_PYTHON}" -m pip install -r "${COMFY_ROOT}/requirements.txt"
