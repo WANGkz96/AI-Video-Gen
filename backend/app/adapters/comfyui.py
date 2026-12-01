@@ -28,6 +28,19 @@ from backend.app.services.provisioning import COMFY_LTX25_MODEL_NAMES, missing_c
 _USE_PIPELINE_NEGATIVE_PROMPT = False
 
 
+def resolve_cinematic_mode(mode, routing):
+    if not routing:
+        return mode
+    visible = set(routing.get("visibleSpeakers", []))
+    timeline = routing.get("timeline", [])
+    on_camera = {turn["speakerId"] for turn in timeline if turn["speakerId"] in visible}
+    if any(bool(turn.get("onCamera")) != (turn["speakerId"] in visible) for turn in timeline):
+        raise ValueError("Invalid on-camera speaker binding.")
+    if on_camera != set(routing.get("onCameraSpeakers", [])):
+        raise ValueError("On-camera speakers disagree with the dialogue timeline.")
+    return "a2v" if on_camera else "i2v"
+
+
 _T2V_PLACEHOLDER_JPEG = base64.b64decode(
     "/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYyLjE5LjEwMAD/2wBDAAgEBAQEBAUFBQUFBQYGBgYGBgYGBgYGBgYHBwcICAgHBwcGBgcHCAgICAkJCQgICAgJCQoKCgwMCwsODg4RERT/xABLAAEBAAAAAAAAAAAAAAAAAAAACAEBAAAAAAAAAAAAAAAAAAAAABABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIAEAAQAMBIgACEQADEQD/2gAMAwEAAhEDEQA/AJ/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB//9k="
 )
@@ -262,6 +275,8 @@ class ComfyUiWorkflowAdapter(BaseGeneratorAdapter):
 
     async def _build_cinematic_prompt(self, client, request):
         mode = request.cinematicMode
+        routing = getattr(request, "speechRouting", None)
+        mode = resolve_cinematic_mode(mode, routing)
         workflow_path = Path(__file__).with_name("workflows") / f"cinematic-{mode}.json"
         graph = json.loads(workflow_path.read_text(encoding="utf-8"))
         if mode == "i2v" and request.ingredientPath:
@@ -287,6 +302,16 @@ class ComfyUiWorkflowAdapter(BaseGeneratorAdapter):
         for node_id in ("340:285", "340:286"):
             graph[node_id]["inputs"]["noise_seed"] = seed
         prompt = request.resolvedPrompt or request.prompt
+        if routing:
+            timeline = "; ".join(
+                f"{turn['startSec']:.2f}-{turn['endSec']:.2f}s: {turn.get('speakerName', turn['speakerId'])} "
+                + ("speaks on camera; ONLY this character moves their lips" if turn.get("onCamera")
+                   else "speaks OFF SCREEN; all visible listeners keep their lips closed")
+                for turn in routing.get("timeline", [])
+            )
+            prompt += f"\nSpeaker binding: {timeline}. Silent visible characters react with eyes, brows and posture, lips closed."
+            if mode == "i2v":
+                prompt += " No visible dialogue or singing. Natural silent listening and action."
         if request.ingredientPath:
             if not (self._settings.ltx_model_root / "models" / "loras" / graph["ingredients_lora"]["inputs"]["lora_name"]).is_file():
                 raise AdapterUnavailableError("LTX Ingredients weights are missing. Provision the Ingredients adapter for this batch.")
@@ -302,9 +327,16 @@ class ComfyUiWorkflowAdapter(BaseGeneratorAdapter):
                 raise ValueError(f"Missing audio or Ingredients for shot {request.segmentId}.")
             with tempfile.TemporaryDirectory() as folder:
                 wav = Path(folder) / "guidance.wav"
+                # Off-screen lines stay in the final master, but must never
+                # drive a visible listener's mouth in a mixed dialogue shot.
+                off_screen = [turn for turn in (routing or {}).get("timeline", []) if not turn.get("onCamera")]
+                audio_filter = "apad"
+                if off_screen:
+                    intervals = "+".join(f"between(t,{turn['startSec']:.6f},{turn['endSec']:.6f})" for turn in off_screen)
+                    audio_filter = f"aeval='val(0)*(1-min(1,{intervals}))',apad"
                 await asyncio.to_thread(subprocess.run, [
                     "ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(request.audioPath),
-                    "-af", "apad", "-t", str(guidance_duration), "-ar", "24000",
+                    "-af", audio_filter, "-t", str(guidance_duration), "-ar", "24000",
                     "-ac", "1", "-c:a", "pcm_s16le", str(wav),
                 ], check=True, capture_output=True)
                 filename = self._safe_filename(f"aivg_{request.jobId}_{request.segmentId}_speech.wav")
@@ -323,6 +355,7 @@ class ComfyUiWorkflowAdapter(BaseGeneratorAdapter):
             "workflowPath": workflow_path.as_posix(), "seed": seed,
             "frames": frames, "generationDurationSec": guidance_duration,
             "timelineDurationSec": request.durationSec, "width": width, "height": height, "fps": 24,
+            **({"speechRouting": routing} if routing else {}),
         }
 
     async def _load_api_workflow(

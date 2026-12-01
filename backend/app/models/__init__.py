@@ -72,6 +72,7 @@ class SegmentNarration(BaseSchema):
 
 class SegmentGeneration(BaseSchema):
     cinematicMode: Literal["i2v", "a2v"] | None = None
+    speechRouting: dict[str, Any] | None = None
     audioFile: str | None = None
     ingredientFile: str | None = None
     ingredientDescription: str = ""
@@ -271,6 +272,7 @@ class JobQueuedResponse(BaseSchema):
 
 class SegmentGenerationRequest(BaseSchema):
     cinematicMode: Literal["i2v", "a2v"] | None = None
+    speechRouting: dict[str, Any] | None = None
     audioPath: Path | None = None
     ingredientPath: Path | None = None
     ingredientDescription: str = ""

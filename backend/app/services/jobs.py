@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.app.adapters.base import AdapterUnavailableError, BaseGeneratorAdapter
-from backend.app.adapters.comfyui import ComfyUiWorkflowAdapter
+from backend.app.adapters.comfyui import ComfyUiWorkflowAdapter, resolve_cinematic_mode
 from backend.app.adapters.diffusers_video import DiffusersVideoAdapter
 from backend.app.adapters.longcat_avatar import LongCatAvatarAdapter, LongCatRuntimeFatalError
 from backend.app.adapters.mock_gen import MockGenAdapter
@@ -1716,6 +1716,8 @@ class JobService:
         )
         image_path = self._resolve_input_file(runtime, image_file) if image_file else None
         cinematic_mode = segment.generation.cinematicMode or ("i2v" if segment.generation.ingredientFile else None)
+        speech_routing = segment.generation.speechRouting
+        cinematic_mode = resolve_cinematic_mode(cinematic_mode, speech_routing)
         audio_path = None
         ingredient_path = None
         if cinematic_mode:
@@ -1757,6 +1759,7 @@ class JobService:
         )
         return SegmentGenerationRequest(
             cinematicMode=cinematic_mode,
+            speechRouting=speech_routing,
             audioPath=audio_path,
             ingredientPath=ingredient_path,
             ingredientDescription=segment.generation.ingredientDescription,
