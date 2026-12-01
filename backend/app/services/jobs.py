@@ -138,7 +138,7 @@ class JobService:
             "ready": provisioning["ready"],
             "apiReady": True,
             "acceptingJobs": turbo_supported,
-            "capabilities": {"cinematicLtx": True, "selectiveReferences": True},
+            "capabilities": {"cinematicLtx": True, "selectiveReferences": True, "speechRouting": True},
             "defaultBackend": self._settings.generator_backend,
             "queuedJobs": self._queue.qsize(),
             "activeJobs": active_jobs,
